@@ -1,3 +1,14 @@
+## Unreleased
+### Fixed
+- **Every App Store Connect request now carries a timeout** (10 s connect,
+  120 s read; `ASCClient(timeout=…)` overrides it). `requests` has no default
+  timeout, so a stalled connection hung a release job until the CI runner's
+  own limit.
+- **The Bearer JWT is never sent to another origin.** An absolute URL — in
+  practice a `links.next` cursor read from a response body — must share the
+  client's scheme and host, otherwise the client raises instead of following
+  it with credentials.
+
 ## 1.18.0 - 2026-10-10
 ### Added
 - **In-app events** (`store.app_events`, family `app_event`). andp now drives

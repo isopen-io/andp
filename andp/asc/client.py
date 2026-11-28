@@ -6,12 +6,16 @@ Handles Bearer-token injection, JSON:API error surfacing, cursor pagination
 import json
 import os
 import time
+from urllib.parse import urlsplit
 
 import requests
 
 BASE_URL = "https://api.appstoreconnect.apple.com"
 MAX_RATE_LIMIT_RETRIES = 3
 DEFAULT_RETRY_AFTER_SECONDS = 30.0
+# (connect, read) seconds. Without it `requests` waits forever on a stalled
+# connection and a release job hangs until the CI runner's own limit.
+DEFAULT_TIMEOUT = (10, 120)
 
 
 class ASCAPIError(Exception):
@@ -26,11 +30,13 @@ class ASCAPIError(Exception):
 
 
 class ASCClient:
-    def __init__(self, auth, session=None, base_url=BASE_URL, sleep=time.sleep):
+    def __init__(self, auth, session=None, base_url=BASE_URL, sleep=time.sleep,
+                 timeout=DEFAULT_TIMEOUT):
         self.auth = auth
         self.session = session or requests.Session()
         self.base_url = base_url
         self._sleep = sleep
+        self.timeout = timeout
 
     # -- verbs ---------------------------------------------------------------
 
@@ -62,6 +68,8 @@ class ASCClient:
 
     def _request(self, method, path, **kwargs):
         url = path if path.startswith("http") else f"{self.base_url}{path}"
+        self._require_same_origin(url)
+        kwargs.setdefault("timeout", self.timeout)
         headers = kwargs.pop("headers", {})
         for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
             headers["Authorization"] = f"Bearer {self.auth.token()}"
@@ -78,6 +86,17 @@ class ASCClient:
             self._audit(method, url, response.status_code)
             return self._parse(response)
         raise AssertionError("unreachable")
+
+    def _require_same_origin(self, url):
+        """The Bearer JWT only ever travels to the API it was minted for: an
+        absolute URL (a `links.next` cursor comes from the response body) must
+        share base_url's scheme and host."""
+        target, base = urlsplit(url), urlsplit(self.base_url)
+        if (target.scheme, target.netloc) != (base.scheme, base.netloc):
+            raise ValueError(
+                f"Refusing to send App Store Connect credentials outside "
+                f"{base.scheme}://{base.netloc}: {target.scheme}://{target.netloc}"
+            )
 
     @staticmethod
     def _audit(method, url, status):

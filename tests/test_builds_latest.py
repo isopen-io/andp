@@ -37,7 +37,7 @@ def test_full_pagination():
     session = FakeSession()
     session.queue(
         FakeResponse(200, {"data": [{"attributes": {"version": "100"}}],
-                           "links": {"next": "https://api/next"}}),
+                           "links": {"next": "https://api.appstoreconnect.apple.com/v1/builds?cursor=next"}}),
         FakeResponse(200, {"data": [{"attributes": {"version": "250"}}], "links": {}}),
     )
     assert make_test_managers(session).builds.latest_build_number("app-1") == (250, 0)

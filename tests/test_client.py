@@ -178,3 +178,45 @@ def test_no_audit_log_by_default(asc_client, fake_session, fake_response, tmp_pa
     fake_session.queue(fake_response(201, {"data": {"id": "X1", "type": "profiles"}}))
     asc_client.post("/v1/profiles", {"data": {"type": "profiles"}})
     assert list(tmp_path.iterdir()) == []
+
+
+def test_every_request_carries_a_timeout(fake_session, fake_response):
+    fake_session.queue(
+        fake_response(200, {"data": []}),
+        fake_response(201, {"data": {"id": "new", "type": "betaGroups"}}),
+    )
+    client = make_client(fake_session)
+
+    client.get("/v1/apps")
+    client.post("/v1/betaGroups", {"data": {"type": "betaGroups"}})
+
+    assert [r["timeout"] for r in fake_session.requests] == [(10, 120), (10, 120)]
+
+
+def test_timeout_can_be_configured(fake_session, fake_response):
+    fake_session.queue(fake_response(200, {"data": []}))
+    client = ASCClient(auth=StubAuth(), session=fake_session, timeout=(3, 7))
+
+    client.get("/v1/apps")
+
+    assert fake_session.requests[0]["timeout"] == (3, 7)
+
+
+@pytest.mark.parametrize(
+    "foreign_url",
+    [
+        "https://evil.example/v1/betaTesters?cursor=abc",
+        "http://api.appstoreconnect.apple.com/v1/betaTesters?cursor=abc",
+        "https://api.appstoreconnect.apple.com.evil.example/v1/x",
+    ],
+)
+def test_bearer_token_is_never_sent_to_another_origin(fake_session, fake_response, foreign_url):
+    fake_session.queue(
+        fake_response(200, {"data": [{"id": "1"}], "links": {"next": foreign_url}}),
+    )
+    client = make_client(fake_session)
+
+    with pytest.raises(ValueError, match="outside"):
+        client.get_all("/v1/betaTesters")
+
+    assert len(fake_session.requests) == 1
